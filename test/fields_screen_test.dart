@@ -9,6 +9,8 @@ import 'package:pitchside/models/pitch.dart';
 import 'package:pitchside/models/pitch_review.dart';
 import 'package:pitchside/models/pitch_slot.dart';
 import 'package:pitchside/models/sub_city.dart';
+import 'package:pitchside/models/upcoming_match.dart';
+import 'package:pitchside/providers/clock_provider.dart';
 import 'package:pitchside/providers/service_provider.dart';
 import 'package:pitchside/screens/fields_screen.dart';
 import 'package:pitchside/screens/pin_picker_screen.dart';
@@ -87,6 +89,7 @@ class FakeTileProvider extends TileProvider {
 class FakeFieldsService extends FakePitchsideService {
   final requestedQueries = <String>[];
   String? role = 'player';
+  List<UpcomingMatch> upcomingMatches = const [];
   ({String pitchId, double latitude, double longitude})? savedPin;
   PitchReviewState reviewState = const PitchReviewState(canReview: false);
   final submittedReviews = <({String pitchId, int rating, String? comment})>[];
@@ -205,6 +208,9 @@ class FakeFieldsService extends FakePitchsideService {
   Future<List<MatchOverview>> getMatches({String? subCityId}) async => [];
 
   @override
+  Future<List<UpcomingMatch>> getMyUpcomingMatches() async => upcomingMatches;
+
+  @override
   Future<List<Pitch>> getNearbyPitches({
     required double latitude,
     required double longitude,
@@ -241,20 +247,29 @@ class FakeFieldsService extends FakePitchsideService {
   Future<void> shuffleTeams(String matchId) => throw UnimplementedError();
 }
 
-Future<FakeFieldsService> pumpFields(WidgetTester tester) async {
+Future<FakeFieldsService> pumpFields(
+  WidgetTester tester, {
+  FakeFieldsService? service,
+  DateTime Function()? now,
+}) async {
   // Tall phone viewport so both directory cards are built and tappable.
   await tester.binding.setSurfaceSize(const Size(420, 1400));
   addTearDown(() => tester.binding.setSurfaceSize(null));
 
-  final service = FakeFieldsService();
+  final fake = service ?? FakeFieldsService();
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [pitchsideServiceProvider.overrideWithValue(service)],
+      overrides: [
+        pitchsideServiceProvider.overrideWithValue(fake),
+        clockProvider.overrideWithValue(
+          now ?? () => DateTime.utc(2026, 10, 31, 9),
+        ),
+      ],
       child: MaterialApp(theme: AppTheme.light(), home: const FieldsScreen()),
     ),
   );
   await tester.pumpAndSettle();
-  return service;
+  return fake;
 }
 
 Future<FakeFieldsService> pumpDetail(
@@ -371,6 +386,48 @@ void main() {
   });
 
   group('FieldsScreen', () {
+    testWidgets('shows the starts-soon cue for a kickoff inside three hours', (
+      tester,
+    ) async {
+      final service = FakeFieldsService()
+        ..upcomingMatches = [
+          UpcomingMatch(
+            id: 'match-soon',
+            pitchId: 'p1',
+            pitchName: 'Bole Atlas 5-A-Side',
+            subCityName: 'Bole',
+            startsAt: DateTime.utc(2026, 10, 31, 10, 30),
+            endsAt: DateTime.utc(2026, 10, 31, 12, 30),
+            team: 'A',
+          ),
+        ];
+
+      await pumpFields(tester, service: service);
+
+      expect(find.byKey(const ValueKey('starts-soon-cue')), findsOneWidget);
+      expect(find.text('1h 30m'), findsOneWidget);
+      expect(find.text('Find your field'), findsOneWidget);
+    });
+
+    testWidgets('hides the cue when the next game is not soon', (tester) async {
+      final service = FakeFieldsService()
+        ..upcomingMatches = [
+          UpcomingMatch(
+            id: 'match-tomorrow',
+            pitchId: 'p1',
+            pitchName: 'Bole Atlas 5-A-Side',
+            subCityName: 'Bole',
+            startsAt: DateTime.utc(2026, 11, 1, 9),
+            endsAt: DateTime.utc(2026, 11, 1, 11),
+            team: 'A',
+          ),
+        ];
+
+      await pumpFields(tester, service: service);
+
+      expect(find.byKey(const ValueKey('starts-soon-cue')), findsNothing);
+    });
+
     testWidgets('renders the hero, filters and image-led field cards', (
       tester,
     ) async {

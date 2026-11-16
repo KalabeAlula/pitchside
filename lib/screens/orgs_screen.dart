@@ -6,6 +6,7 @@ import '../core/constants/addis_sub_cities.dart';
 import '../models/organization.dart';
 import '../providers/organizations_provider.dart';
 import '../providers/sub_cities_provider.dart';
+import '../widgets/starts_soon_cue.dart';
 import 'org_detail_screen.dart';
 
 /// The third tab: the companies and clubs the player belongs to.
@@ -72,6 +73,7 @@ class OrgsScreen extends ConsumerWidget {
           ],
         ),
         actions: [
+          const StartsSoonCue(),
           IconButton(
             icon: const Icon(Icons.group_add_outlined),
             tooltip: 'Join with a code',

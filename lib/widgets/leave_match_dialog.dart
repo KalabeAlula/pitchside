@@ -51,3 +51,38 @@ Future<bool> confirmLeaveMatch(
 String leaveDoneMessage({required bool late}) => late
     ? 'You left the match. 25 points came off your reliability score.'
     : 'You left the match.';
+
+/// Asks the organizer before cancelling their own game. Cancelling frees the
+/// field block and lifts any late-cancel penalty recorded for this match.
+Future<bool> confirmCancelMatch(
+  BuildContext context, {
+  required DateTime startsAt,
+}) async {
+  final kickoff = DateFormat('HH:mm').format(addisWall(startsAt));
+
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      icon: const Icon(Icons.event_busy),
+      title: const Text('Cancel this game?'),
+      content: Text(
+        'Kickoff is at $kickoff $eatLabel. Every player loses their spot, the '
+        'field block is freed, and any late-cancel penalty on this game is '
+        'lifted. This cannot be undone.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('Keep game'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('Cancel game'),
+        ),
+      ],
+    ),
+  );
+  return ok ?? false;
+}
+
+String cancelDoneMessage() => 'Game cancelled. Everyone is off the roster.';

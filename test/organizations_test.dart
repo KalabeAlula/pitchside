@@ -9,6 +9,8 @@ import 'package:pitchside/models/organization.dart';
 import 'package:pitchside/models/pitch.dart';
 import 'package:pitchside/models/pitch_slot.dart';
 import 'package:pitchside/models/sub_city.dart';
+import 'package:pitchside/models/upcoming_match.dart';
+import 'package:pitchside/providers/clock_provider.dart';
 import 'package:pitchside/providers/service_provider.dart';
 import 'package:pitchside/screens/create_match_screen.dart';
 import 'package:pitchside/screens/match_detail_screen.dart';
@@ -76,6 +78,7 @@ class FakeOrgService extends FakePitchsideService {
   List<OrganizationMembership> memberships;
   List<Organization> directory;
   MatchOverview? match;
+  List<UpcomingMatch> upcomingMatches = const [];
   String currentUserId = 'host-manager';
 
   final joinedCodes = <String>[];
@@ -90,6 +93,9 @@ class FakeOrgService extends FakePitchsideService {
 
   @override
   Future<List<Organization>> getOrganizations() async => directory;
+
+  @override
+  Future<List<UpcomingMatch>> getMyUpcomingMatches() async => upcomingMatches;
 
   @override
   Future<List<OrganizationMember>> getOrganizationMembers(
@@ -214,13 +220,22 @@ class FakeOrgService extends FakePitchsideService {
   Future<List<SubCity>> getSubCities() async => const [];
 }
 
-Future<void> pumpOrgScreen(WidgetTester tester, FakeOrgService service) async {
+Future<void> pumpOrgScreen(
+  WidgetTester tester,
+  FakeOrgService service, {
+  DateTime Function()? now,
+}) async {
   await tester.binding.setSurfaceSize(const Size(420, 1000));
   addTearDown(() => tester.binding.setSurfaceSize(null));
 
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [pitchsideServiceProvider.overrideWithValue(service)],
+      overrides: [
+        pitchsideServiceProvider.overrideWithValue(service),
+        clockProvider.overrideWithValue(
+          now ?? () => DateTime.utc(2026, 10, 31, 9),
+        ),
+      ],
       child: MaterialApp(theme: AppTheme.light(), home: const OrgsScreen()),
     ),
   );
@@ -460,6 +475,55 @@ void main() {
 
       expect(service.joinedCodes, ['ABC123']);
       expect(find.text('You joined Kazanchis FC.'), findsOneWidget);
+    });
+
+    testWidgets('the starts-soon cue opens the next game from the app bar', (
+      tester,
+    ) async {
+      final startsAt = DateTime.utc(2026, 10, 31, 10, 30);
+      final soon = MatchOverview(
+        id: 'soon-1',
+        pitchId: _pitch.id,
+        pitchName: _pitch.name,
+        subCityId: 'bole',
+        subCityName: 'Bole',
+        latitude: 9.0,
+        longitude: 38.75,
+        organizerId: 'host-manager',
+        organizerName: 'Host Manager',
+        teamSize: 5,
+        maxPlayers: 10,
+        currentPlayers: 1,
+        spotsLeft: 9,
+        startsAt: startsAt,
+        endsAt: startsAt.add(const Duration(hours: 2)),
+        pricePerPlayer: 0,
+        status: 'scheduled',
+      );
+      final service = FakeOrgService(match: soon)
+        ..upcomingMatches = [
+          UpcomingMatch(
+            id: 'soon-1',
+            pitchId: _pitch.id,
+            pitchName: _pitch.name,
+            subCityName: 'Bole',
+            startsAt: startsAt,
+            endsAt: startsAt.add(const Duration(hours: 2)),
+            team: 'A',
+          ),
+        ];
+
+      await pumpOrgScreen(tester, service);
+
+      final cue = find.byKey(const ValueKey('starts-soon-cue'));
+      expect(cue, findsOneWidget);
+      expect(find.text('1h 30m'), findsOneWidget);
+
+      await tester.tap(cue);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Match details'), findsOneWidget);
+      expect(find.text('Sarbet Turf House'), findsWidgets);
     });
   });
 

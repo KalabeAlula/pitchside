@@ -432,6 +432,30 @@ class _UpcomingMatchesState extends ConsumerState<_UpcomingMatches> {
     }
   }
 
+  Future<void> _cancel(UpcomingMatch match) async {
+    final ok = await confirmCancelMatch(context, startsAt: match.startsAt);
+    if (!ok || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      await ref.read(matchActionControllerProvider.notifier).cancel(match.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(cancelDoneMessage())));
+      ref.invalidate(myUpcomingMatchesProvider);
+      ref.invalidate(myPastMatchesProvider);
+      ref.invalidate(myStandingProvider);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(matchActionErrorMessage(error))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final now = ref.watch(clockProvider)();
@@ -446,20 +470,24 @@ class _UpcomingMatchesState extends ConsumerState<_UpcomingMatches> {
       tile: (context, match) {
         final scheme = Theme.of(context).colorScheme;
         final status = KickoffStatus.at(match.startsAt, now: now);
+        final where = _whereLabel(match.subCityName, match.team);
         return _StandingMatchTile(
           matchId: match.id,
           pitchName: match.pitchName,
           whenLabel: dayTimeLabel(match.startsAt, match.endsAt),
-          detailLabel: _whereLabel(match.subCityName, match.team),
+          detailLabel: match.amOrganizer ? '$where · You organize' : where,
           chipLabel: status.chipLabel,
           chipColor: status.isLateCancelWindow ? scheme.error : scheme.primary,
           icon: Icons.event_available,
-          notice: status.phase == KickoffPhase.started
+          notice: match.amOrganizer
+              ? null
+              : status.phase == KickoffPhase.started
               ? 'Kickoff time has passed.'
               : status.isLateCancelWindow
               ? 'Kickoff is under 3 hours away — leaving now costs 25 points.'
               : null,
-          onLeave: _busy ? null : () => _leave(match),
+          onLeave: match.amOrganizer || _busy ? null : () => _leave(match),
+          onCancel: match.amOrganizer && !_busy ? () => _cancel(match) : null,
         );
       },
     );
@@ -610,6 +638,7 @@ class _StandingMatchTile extends StatelessWidget {
     required this.icon,
     this.notice,
     this.onLeave,
+    this.onCancel,
   });
 
   final String matchId;
@@ -625,6 +654,10 @@ class _StandingMatchTile extends StatelessWidget {
 
   /// Present only on games the player can still drop out of.
   final VoidCallback? onLeave;
+
+  /// Present only on games the player organizes; replaces [onLeave] because
+  /// an organizer cancels instead of leaving.
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -683,7 +716,7 @@ class _StandingMatchTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 _StatusChip(label: chipLabel, color: chipColor),
-                if (onLeave != null)
+                if (onLeave != null || onCancel != null)
                   PopupMenuButton<bool>(
                     tooltip: 'Game options',
                     icon: Icon(
@@ -692,18 +725,37 @@ class _StandingMatchTile extends StatelessWidget {
                       color: scheme.onSurfaceVariant,
                     ),
                     padding: EdgeInsets.zero,
-                    onSelected: (_) => onLeave!(),
-                    itemBuilder: (context) => const [
-                      PopupMenuItem<bool>(
-                        value: true,
-                        child: Row(
-                          children: [
-                            Icon(Icons.logout, size: 18),
-                            SizedBox(width: 8),
-                            Text('Leave game'),
-                          ],
+                    onSelected: (_) => (onCancel ?? onLeave)!(),
+                    itemBuilder: (context) => [
+                      if (onCancel != null)
+                        PopupMenuItem<bool>(
+                          value: true,
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.event_busy,
+                                size: 18,
+                                color: scheme.error,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Cancel game',
+                                style: TextStyle(color: scheme.error),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        const PopupMenuItem<bool>(
+                          value: true,
+                          child: Row(
+                            children: [
+                              Icon(Icons.logout, size: 18),
+                              SizedBox(width: 8),
+                              Text('Leave game'),
+                            ],
+                          ),
                         ),
-                      ),
                     ],
                   ),
               ],

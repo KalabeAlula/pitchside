@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/time/addis_time.dart';
 import '../core/time/kickoff_status.dart';
 import '../providers/clock_provider.dart';
+import '../providers/match_detail_provider.dart';
 import '../providers/match_feed_provider.dart';
 import '../providers/standing_provider.dart';
 import '../screens/match_detail_screen.dart';
+import 'leave_match_dialog.dart';
 
 /// Pins the soonest confirmed game above the feed with a live countdown. Hides
 /// itself while the list loads, on error, when nothing is booked, and once
@@ -22,6 +24,7 @@ class NextGameBanner extends ConsumerStatefulWidget {
 
 class _NextGameBannerState extends ConsumerState<NextGameBanner> {
   Timer? _ticker;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -47,6 +50,55 @@ class _NextGameBannerState extends ConsumerState<NextGameBanner> {
     ref.invalidate(matchFeedProvider);
   }
 
+  Future<void> _leave(String matchId, DateTime startsAt) async {
+    final ok = await confirmLeaveMatch(context, startsAt: startsAt);
+    if (!ok || !mounted) return;
+
+    final late = isLateCancelWindow(startsAt);
+    setState(() => _busy = true);
+    try {
+      await ref.read(matchActionControllerProvider.notifier).leave(matchId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(leaveDoneMessage(late: late))));
+      ref.invalidate(myUpcomingMatchesProvider);
+      ref.invalidate(matchFeedProvider);
+      ref.invalidate(myStandingProvider);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(matchActionErrorMessage(error))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _cancel(String matchId, DateTime startsAt) async {
+    final ok = await confirmCancelMatch(context, startsAt: startsAt);
+    if (!ok || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      await ref.read(matchActionControllerProvider.notifier).cancel(matchId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(cancelDoneMessage())));
+      ref.invalidate(myUpcomingMatchesProvider);
+      ref.invalidate(matchFeedProvider);
+      ref.invalidate(myStandingProvider);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(matchActionErrorMessage(error))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final upcoming = ref.watch(myUpcomingMatchesProvider).asData?.value;
@@ -61,7 +113,10 @@ class _NextGameBannerState extends ConsumerState<NextGameBanner> {
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final accent = status.isLateCancelWindow ? scheme.error : scheme.primary;
+    // An organizer cannot leave — the server asks them to cancel instead — so
+    // their own game never turns red or offers the leave action.
+    final late = status.isLateCancelWindow && !match.amOrganizer;
+    final accent = late ? scheme.error : scheme.primary;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -89,11 +144,7 @@ class _NextGameBannerState extends ConsumerState<NextGameBanner> {
                         color: accent.withValues(alpha: 0.14),
                         shape: BoxShape.circle,
                       ),
-                      child: Icon(
-                        Icons.sports_soccer,
-                        color: accent,
-                        size: 20,
-                      ),
+                      child: Icon(Icons.sports_soccer, color: accent, size: 20),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -147,31 +198,78 @@ class _NextGameBannerState extends ConsumerState<NextGameBanner> {
                     Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
                   ],
                 ),
-                if (status.isLateCancelWindow)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8, left: 50, right: 4),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          Icons.warning_amber_rounded,
-                          size: 16,
-                          color: scheme.error,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            'Kickoff is under 3 hours away — leaving now '
-                            'costs 25 points.',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.error,
-                              fontWeight: FontWeight.w600,
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    children: match.amOrganizer
+                        ? [
+                            Icon(
+                              Icons.flag_outlined,
+                              size: 16,
+                              color: scheme.onSurfaceVariant,
                             ),
-                          ),
-                        ),
-                      ],
-                    ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'You organize this game.',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _cancel(match.id, match.startsAt),
+                              style: TextButton.styleFrom(
+                                foregroundColor: scheme.error,
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                minimumSize: const Size(0, 32),
+                              ),
+                              child: const Text('Cancel game'),
+                            ),
+                          ]
+                        : [
+                            if (late) ...[
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 16,
+                                color: scheme.error,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Kickoff is under 3 hours away — leaving now '
+                                  'costs 25 points.',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.error,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ] else
+                              const Spacer(),
+                            TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _leave(match.id, match.startsAt),
+                              style: TextButton.styleFrom(
+                                foregroundColor: scheme.error,
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                minimumSize: const Size(0, 32),
+                              ),
+                              child: const Text('Leave'),
+                            ),
+                          ],
                   ),
+                ),
               ],
             ),
           ),

@@ -8,6 +8,10 @@ class UpcomingMatch {
   final DateTime endsAt;
   final String? team;
 
+  /// True when the signed-in player created the match. Organizers cancel
+  /// instead of leaving, so the leave action stays hidden for them.
+  final bool amOrganizer;
+
   const UpcomingMatch({
     required this.id,
     required this.pitchId,
@@ -16,6 +20,7 @@ class UpcomingMatch {
     required this.startsAt,
     required this.endsAt,
     required this.team,
+    this.amOrganizer = false,
   });
 
   factory UpcomingMatch.fromJson(Map<String, dynamic> json) {
@@ -27,6 +32,7 @@ class UpcomingMatch {
       startsAt: DateTime.parse(json['starts_at'] as String),
       endsAt: DateTime.parse(json['ends_at'] as String),
       team: json['team'] as String?,
+      amOrganizer: json['am_organizer'] as bool? ?? false,
     );
   }
 }

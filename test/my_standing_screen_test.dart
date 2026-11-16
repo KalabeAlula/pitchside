@@ -22,6 +22,7 @@ class StandingFakeService extends FakePitchsideService {
   final List<PastMatch> pastMatches;
   final List<UpcomingMatch> upcomingMatches;
   final leftMatches = <String>[];
+  final cancelledMatches = <String>[];
 
   @override
   Future<PlayerStanding> getMyStanding() async => standing;
@@ -31,11 +32,21 @@ class StandingFakeService extends FakePitchsideService {
 
   @override
   Future<List<UpcomingMatch>> getMyUpcomingMatches() async => upcomingMatches
-      .where((match) => !leftMatches.contains(match.id))
+      .where(
+        (match) =>
+            !leftMatches.contains(match.id) &&
+            !cancelledMatches.contains(match.id),
+      )
       .toList();
 
   @override
   Future<void> leaveMatch(String matchId) async => leftMatches.add(matchId);
+
+  @override
+  Future<bool> cancelMatch(String matchId) async {
+    cancelledMatches.add(matchId);
+    return true;
+  }
 }
 
 class FailingStandingService extends FakePitchsideService {
@@ -62,6 +73,26 @@ Widget buildScreen(FakePitchsideService service, {DateTime Function()? now}) {
 }
 
 void main() {
+  test('reads the organizer flag from the upcoming view row', () {
+    final row = <String, dynamic>{
+      'id': 'u1',
+      'pitch_id': 'p1',
+      'pitch_name': 'Bole Turf',
+      'sub_city_name': 'Bole',
+      'starts_at': '2026-11-02T15:30:00+00:00',
+      'ends_at': '2026-11-02T16:30:00+00:00',
+      'team': 'A',
+      'am_organizer': true,
+    };
+
+    expect(UpcomingMatch.fromJson(row).amOrganizer, isTrue);
+    // The column is absent until the migration runs; the app keeps working.
+    expect(
+      UpcomingMatch.fromJson({...row}..remove('am_organizer')).amOrganizer,
+      isFalse,
+    );
+  });
+
   testWidgets('shows a clean record in good standing', (tester) async {
     await tester.binding.setSurfaceSize(const Size(420, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -326,6 +357,65 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('an organizer cancels their own next game from the card', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(420, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final service = StandingFakeService(
+      const PlayerStanding(
+        score: 100,
+        suspendedUntil: null,
+        matchesPlayed: 4,
+        noShows: 0,
+      ),
+      upcomingMatches: [
+        UpcomingMatch(
+          id: 'u1',
+          pitchId: 'p1',
+          pitchName: 'Bole Turf',
+          subCityName: 'Bole',
+          startsAt: DateTime.utc(2026, 10, 31, 10, 30),
+          endsAt: DateTime.utc(2026, 10, 31, 11, 30),
+          team: 'A',
+          amOrganizer: true,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(buildScreen(service));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Bole · Team A · You organize'), findsOneWidget);
+    expect(
+      find.text('Kickoff is under 3 hours away — leaving now costs 25 points.'),
+      findsNothing,
+    );
+
+    await tester.tap(find.byTooltip('Game options'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cancel game'), findsOneWidget);
+    expect(find.text('Leave game'), findsNothing);
+
+    await tester.tap(find.text('Cancel game'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cancel this game?'), findsOneWidget);
+    expect(find.textContaining('Kickoff is at 13:30 EAT'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Cancel game'));
+    await tester.pumpAndSettle();
+
+    expect(service.cancelledMatches, ['u1']);
+    expect(
+      find.text('Game cancelled. Everyone is off the roster.'),
+      findsOneWidget,
+    );
+    expect(find.text('Bole Turf'), findsNothing);
   });
 
   testWidgets('lists past matches with attendance', (tester) async {

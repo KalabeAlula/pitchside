@@ -11,6 +11,7 @@ import '../providers/fields_provider.dart';
 import '../providers/match_feed_provider.dart';
 import '../providers/sub_cities_provider.dart';
 import '../widgets/field_card.dart';
+import '../widgets/starts_soon_cue.dart';
 import 'pitch_detail_screen.dart';
 
 /// The field directory: the landing surface of the app. Photos lead, filters
@@ -215,6 +216,8 @@ class _DirectoryHero extends ConsumerWidget {
                         ),
                       ),
                       const Spacer(),
+                      const StartsSoonCue(),
+                      const SizedBox(width: 4),
                       IconButton(
                         tooltip: 'Sign out',
                         onPressed: () =>

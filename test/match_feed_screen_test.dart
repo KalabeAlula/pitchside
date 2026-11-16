@@ -67,6 +67,8 @@ class FeedFakeService extends FakePitchsideService {
   final List<UpcomingMatch> upcomingMatches;
   final PlayerStanding standing;
   final joinedMatches = <String>[];
+  final leftMatches = <String>[];
+  final cancelledMatches = <String>[];
 
   @override
   Future<PlayerStanding> getMyStanding() async => standing;
@@ -75,7 +77,16 @@ class FeedFakeService extends FakePitchsideService {
   Future<List<PastMatch>> getMyPastMatches() async => const [];
 
   @override
-  Future<List<UpcomingMatch>> getMyUpcomingMatches() async => upcomingMatches;
+  Future<List<UpcomingMatch>> getMyUpcomingMatches() async => upcomingMatches
+      .where(
+        (match) =>
+            !leftMatches.contains(match.id) &&
+            !cancelledMatches.contains(match.id),
+      )
+      .toList();
+
+  @override
+  Future<void> leaveMatch(String matchId) async => leftMatches.add(matchId);
 
   @override
   Future<List<SubCity>> getSubCities() async => subCities;
@@ -112,7 +123,10 @@ class FeedFakeService extends FakePitchsideService {
   }
 
   @override
-  Future<bool> cancelMatch(String matchId) async => true;
+  Future<bool> cancelMatch(String matchId) async {
+    cancelledMatches.add(matchId);
+    return true;
+  }
 
   @override
   Future<List<Pitch>> getPitches({String? subCityId}) async => const [
@@ -160,9 +174,6 @@ class FeedFakeService extends FakePitchsideService {
     String? organizationId,
     String? opponentOrganizationId,
   }) => throw UnimplementedError();
-
-  @override
-  Future<void> leaveMatch(String matchId) => throw UnimplementedError();
 
   @override
   Future<void> shuffleTeams(String matchId) => throw UnimplementedError();
@@ -283,11 +294,127 @@ void main() {
       expect(find.text('Sarbet Turf House'), findsNWidgets(2));
       expect(find.text('In 1h 30m'), findsOneWidget);
       expect(find.text('Sat 31 Oct · 13:30–14:30 EAT'), findsOneWidget);
+      expect(
+        find.text(
+          'Kickoff is under 3 hours away — leaving now costs 25 points.',
+        ),
+        findsOneWidget,
+      );
 
       await tester.tap(find.byKey(const ValueKey('next-game-banner')));
       await tester.pumpAndSettle();
 
       expect(find.text('Match details'), findsOneWidget);
+    });
+
+    testWidgets('the penalty warning waits until 3 hours out', (tester) async {
+      await pumpFeed(
+        tester,
+        upcoming: [
+          UpcomingMatch(
+            id: 'm1',
+            pitchId: 'pitch-m1',
+            pitchName: 'Sarbet Turf House',
+            subCityName: 'Bole',
+            startsAt: DateTime.utc(2026, 11, 1, 8),
+            endsAt: DateTime.utc(2026, 11, 1, 9),
+            team: 'A',
+          ),
+        ],
+      );
+
+      expect(find.text('NEXT GAME'), findsOneWidget);
+      expect(find.text('Tomorrow'), findsOneWidget);
+      expect(
+        find.text(
+          'Kickoff is under 3 hours away — leaving now costs 25 points.',
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('leaves the next game straight from the banner', (
+      tester,
+    ) async {
+      final service = await pumpFeed(
+        tester,
+        upcoming: [
+          UpcomingMatch(
+            id: 'm1',
+            pitchId: 'pitch-m1',
+            pitchName: 'Sarbet Turf House',
+            subCityName: 'Bole',
+            startsAt: DateTime.utc(2026, 10, 31, 10, 30),
+            endsAt: DateTime.utc(2026, 10, 31, 11, 30),
+            team: 'A',
+          ),
+        ],
+      );
+
+      await tester.tap(find.text('Leave'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Leave this late?'), findsOneWidget);
+      expect(find.textContaining('25 reliability points'), findsOneWidget);
+
+      await tester.tap(find.text('Leave anyway'));
+      await tester.pumpAndSettle();
+
+      expect(service.leftMatches, ['m1']);
+      expect(find.text('NEXT GAME'), findsNothing);
+      expect(
+        find.text(
+          'You left the match. 25 points came off your reliability score.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an organizer cancels their own game from the banner', (
+      tester,
+    ) async {
+      final service = await pumpFeed(
+        tester,
+        upcoming: [
+          UpcomingMatch(
+            id: 'm1',
+            pitchId: 'pitch-m1',
+            pitchName: 'Sarbet Turf House',
+            subCityName: 'Bole',
+            startsAt: DateTime.utc(2026, 10, 31, 10, 30),
+            endsAt: DateTime.utc(2026, 10, 31, 11, 30),
+            team: 'A',
+            amOrganizer: true,
+          ),
+        ],
+      );
+
+      expect(find.text('NEXT GAME'), findsOneWidget);
+      expect(find.text('You organize this game.'), findsOneWidget);
+      expect(find.text('Leave'), findsNothing);
+      expect(find.text('Cancel game'), findsOneWidget);
+      expect(
+        find.text(
+          'Kickoff is under 3 hours away — leaving now costs 25 points.',
+        ),
+        findsNothing,
+      );
+
+      await tester.tap(find.text('Cancel game'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cancel this game?'), findsOneWidget);
+      expect(find.textContaining('Kickoff is at 13:30 EAT'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Cancel game'));
+      await tester.pumpAndSettle();
+
+      expect(service.cancelledMatches, ['m1']);
+      expect(find.text('NEXT GAME'), findsNothing);
+      expect(
+        find.text('Game cancelled. Everyone is off the roster.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows the kickoff in Addis time', (tester) async {
